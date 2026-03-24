@@ -1,63 +1,88 @@
+/**
+ * @name XPicVid
+ * @id xpicvid_net_source
+ * @version 1.0.2
+ * @author Gemini_Assistant
+ * @description 适配 xpicvid.net 的漫画/图集插件
+ */
+
 const source = {
-  name: "XPicVid",
-  id: "xpicvid_net",
-  baseUrl: "https://www.xpicvid.net",
-  version: "1.0.0"
+    name: "XPicVid",
+    baseUrl: "https://www.xpicvid.net",
+    apiUrl: "https://www.xpicvid.net",
 };
 
-/**
- * 搜索和发现页逻辑
- */
+// 1. 搜索与列表功能 (包含首页和搜索)
 async function search(keyword, page) {
-  // 搜索 URL 结构，如果 keyword 为空则访问首页
-  const url = keyword 
-    ? `${source.baseUrl}/search/${keyword}/page/${page}/` 
-    : `${source.baseUrl}/page/${page}/`;
-    
-  const resp = await http.get(url);
-  const $ = dom.load(resp.data);
-  const list = [];
+    // 构造 URL：如果有关键词走搜索，没有则走首页分页
+    const url = keyword 
+        ? `${source.baseUrl}/search/${encodeURIComponent(keyword)}/page/${page}/` 
+        : `${source.baseUrl}/page/${page}/`;
 
-  // 该站点的列表容器通常在 article 或 div.post-inner
-  $('article').forEach(item => {
-    list.push({
-      title: item.find('.entry-title a').text().trim(),
-      url: item.find('.entry-title a').attr('href'),
-      cover: item.find('img').attr('src')
+    const response = await http.get(url, {
+        headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" }
     });
-  });
 
-  return list;
+    const $ = dom.load(response.data);
+    const results = [];
+
+    // 解析文章列表 (针对该站 article 标签结构)
+    $('article').forEach(item => {
+        const titleLink = item.find('.entry-title a');
+        const imgTag = item.find('img');
+        
+        if (titleLink.text()) {
+            results.push({
+                title: titleLink.text().trim(),
+                url: titleLink.attr('href'),
+                cover: imgTag.attr('src') || imgTag.attr('data-src')
+            });
+        }
+    });
+
+    return results;
 }
 
-/**
- * 获取详情（该站点通常直接在文章页展示所有图片）
- */
+// 2. 详情页处理 (获取章节列表)
 async function getChapters(comicUrl) {
-  // 对于此类图集网站，通常将整篇文章作为一个“章节”
-  return [{
-    name: "Full Gallery",
-    url: comicUrl
-  }];
+    // 该站属于图集站，一篇文章即一个章节
+    return [{
+        name: "查看图集",
+        url: comicUrl
+    }];
 }
 
-/**
- * 提取高清图片地址
- */
+// 3. 图片解析逻辑
 async function getImages(chapterUrl) {
-  const resp = await http.get(chapterUrl);
-  const $ = dom.load(resp.data);
-  const images = [];
+    const response = await http.get(chapterUrl, {
+        headers: { "Referer": source.baseUrl }
+    });
+    const $ = dom.load(response.data);
+    const images = [];
 
-  // 该网站图片通常在 .entry-content 中
-  // 寻找所有 <a> 标签链接到 .jpg/.png 的图片，或者直接找 img
-  $('.entry-content img').forEach(img => {
-    let src = img.attr('src');
-    // 排除掉一些小的缩略图或表情（可选）
-    if (src && !src.includes('avatar')) {
-      images.push(src);
-    }
-  });
+    // 提取正文中的所有图片地址
+    $('.entry-content img').forEach(img => {
+        let src = img.attr('data-lazy-src') || img.attr('data-src') || img.attr('src');
+        
+        // 过滤掉无关的小图标（如头像、点赞图标等）
+        if (src && !src.includes('avatar') && !src.includes('logo')) {
+            // 确保是绝对路径
+            if (src.startsWith('//')) src = 'https:' + src;
+            
+            // 为了防止防盗链，建议返回带 Header 的对象
+            images.push({
+                url: src,
+                headers: { "Referer": source.baseUrl }
+            });
+        }
+    });
 
-  return images;
+    return images;
 }
+
+// 4. 导出模块 (Venera 识别的关键)
+export default {
+    search,
+    getChapters,
+    getImages
+};
